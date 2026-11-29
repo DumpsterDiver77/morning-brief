@@ -516,7 +516,7 @@ function render(){
       '<textarea class="pe-note" rows="2" placeholder="Reply or redirect (e.g. renamed, still active / my account / wrong person)" style="width:100%;margin-top:8px;padding:8px;border:1px solid #ccc;border-radius:6px;font:inherit;box-sizing:border-box;"></textarea>' +
       '<div class="pe-fb" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' + main +
       '<button type="button" class="pe-tap" data-tap="reply" style="padding:6px 10px;border:1px solid #C8102E;color:#C8102E;border-radius:6px;background:#fff;cursor:pointer;font:inherit;">Send reply</button>' +
-      '<span class="pe-status" style="font-size:12px;color:#6E6E6C;"></span></div><div class="pe-reason-row" hidden></div></div>';
+      '<span class="pe-status" style="font-size:12px;color:#6E6E6C;"></span></div><div class="idea-live-status" style="margin-top:6px;font-size:13px;font-weight:600;color:#1F6F3F;"></div><div class="pe-reason-row" hidden></div></div>';
   };
   const corrCard = c => '<div class="card idea" style="padding:8px 14px;" data-pe-key="'+esc(c.feedback_id||'')+'" data-pe-play="idea:undo" data-pe-company="" data-pe-headline="'+esc(c.text||'')+'"><span>Saved: '+esc(c.text||'')+'</span> <span class="pe-fb"><button type="button" class="pe-tap" data-tap="undo" style="'+sBtn+'">Undo</button><span class="pe-status" style="font-size:12px;color:#6E6E6C;"></span></span><div class="pe-reason-row" hidden></div></div>';
   const IDEAS = PE.ideas || [], WHOSE = PE.ideas_whose || [], CORR = PE.ideas_corrections || [];
@@ -767,6 +767,15 @@ function peDrain(){
     res => finish(!!(res && res.ok), res),
     e => finish(false, e));
 }
+// A0462: status line on idea cards. Shown on load from engine_taps, then polled about every 25 s for 2 minutes after a tap.
+function ideaStatusLine(card, st){ const el = card.querySelector('.idea-live-status'); if(el && st) el.textContent = 'Status: ' + st; }
+function ideaPoll(card){
+  if(!API_URL || !card.classList.contains('idea')) return;
+  const k = card.dataset.peKey + '|' + card.dataset.pePlay; let n = 0;
+  if(card._ideaPoll) clearInterval(card._ideaPoll);
+  const once = () => apiPost('idea_status', withLink({}), res => { const st = res && res.ok && res.statuses && res.statuses[k]; if(st) ideaStatusLine(card, st); }, () => {});
+  card._ideaPoll = setInterval(() => { n++; once(); if(n >= 5) clearInterval(card._ideaPoll); }, 25000);
+}
 function peCommit(card, tap, reason){
   const draft = peCurrentDraft(card);
   const whyBit = reason ? ' (' + reason + ')' : '';
@@ -788,6 +797,7 @@ function peCommit(card, tap, reason){
       if(ok){
         const extra = (res && res.reason) ? ' (' + res.reason + ')' : whyBit;
         peMark(card, tap, 'Saved: ' + (PE_LABEL[tap]||tap) + extra + (ms != null ? ' \u00b7 ' + ms + ' ms' : ''));
+        ideaStatusLine(card, 'Saved. Picking it up within about a minute.'); ideaPoll(card);
       } else {
         peMark(card, '', 'Not saved: ' + ((res && res.error) || (res && res.message) || res || 'try again') + '. Tap again to retry.');
       }
@@ -826,6 +836,7 @@ function peWire(){
     const s = saved[card.dataset.peKey + '|' + card.dataset.pePlay];
     if(s && s.draft) peSetDraft(card, s.draft);
     if(s && s.tap) peMark(card, s.tap, 'Saved: ' + (PE_LABEL[s.tap]||s.tap) + (s.reason ? ' (' + s.reason + ')' : ''));
+    if(s && s.status) ideaStatusLine(card, s.status);
     if(s && s.reason){ const note = card.querySelector('.pe-note'); if(note && !note.value) note.value = s.reason; }
   });
   document.querySelectorAll('.pe-tap').forEach(btn => btn.onclick = () => {
