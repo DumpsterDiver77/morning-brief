@@ -499,6 +499,35 @@ function render(){
       '<div class="pe-fb" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">' + btns + '<span class="pe-status" style="font-size:12px;color:#6E6E6C;align-self:center;"></span></div>' +
       '<div class="pe-reason-row" hidden></div></div>';
   };
+
+  /*IDEAS-START*/ // A0461 (Nov 29 2026): ranked ideas, 3 tiers, one main action + reply box; 'whose account?' questions; corrections with Undo. Same Engine feedback path.
+  const IDEA_TIERS = ['Do these first','Today','This week'];
+  const sBtn = 'padding:6px 10px;border:none;background:none;color:#6E6E6C;cursor:pointer;font:inherit;text-decoration:underline;';
+  const ideaCard = i => {
+    const q = !!i.question;
+    const main = q ? '<button type="button" class="pe-tap" data-tap="yes" style="padding:7px 16px;border:none;border-radius:6px;background:#C8102E;color:#fff;cursor:pointer;font:inherit;font-weight:600;">Mine</button><button type="button" class="pe-tap" data-tap="no" style="padding:7px 16px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;font:inherit;">Not mine</button>'
+      : '<button type="button" class="pe-tap" data-tap="yes" style="padding:7px 16px;border:none;border-radius:6px;background:#C8102E;color:#fff;cursor:pointer;font:inherit;font-weight:600;">'+esc(i.main_action||'Do it')+'</button>' +
+        '<button type="button" class="pe-tap" data-tap="no" style="'+sBtn+'">Not this</button><button type="button" class="pe-tap" data-tap="hold" style="'+sBtn+'">Later</button>';
+    return '<div class="card idea" style="padding:12px 14px;" data-pe-key="'+esc(i.account_key||'')+'" data-pe-play="'+esc(i.play||'')+'" data-pe-contact="'+esc(i.contact||'')+'" data-pe-company="'+esc(i.company||'')+'" data-pe-headline="'+esc(i.title||'')+'" data-pe-draft="'+esc(i.draft||'')+'">' +
+      '<h2 style="margin:2px 0 4px 0;">'+esc(i.title||'')+'</h2>' +
+      '<div class="happened">'+esc(i.detail||'')+'</div>' +
+      (i.draft ? '<div class="role" style="margin-top:6px;">Draft ready: \u201c'+esc(i.draft)+'\u201d</div>' : '') +
+      '<div class="role" style="margin-top:4px;">'+(q ? 'Nothing happens on this account until you answer.' : 'Who prepares it: '+esc(i.owner||'')+'. Nothing sends until you approve it in Needs Levi.')+'</div>' +
+      '<textarea class="pe-note" rows="2" placeholder="Reply or redirect (e.g. renamed, still active / my account / wrong person)" style="width:100%;margin-top:8px;padding:8px;border:1px solid #ccc;border-radius:6px;font:inherit;box-sizing:border-box;"></textarea>' +
+      '<div class="pe-fb" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' + main +
+      '<button type="button" class="pe-tap" data-tap="reply" style="padding:6px 10px;border:1px solid #C8102E;color:#C8102E;border-radius:6px;background:#fff;cursor:pointer;font:inherit;">Send reply</button>' +
+      '<span class="pe-status" style="font-size:12px;color:#6E6E6C;"></span></div><div class="pe-reason-row" hidden></div></div>';
+  };
+  const corrCard = c => '<div class="card idea" style="padding:8px 14px;" data-pe-key="'+esc(c.feedback_id||'')+'" data-pe-play="idea:undo" data-pe-company="" data-pe-headline="'+esc(c.text||'')+'"><span>Saved: '+esc(c.text||'')+'</span> <span class="pe-fb"><button type="button" class="pe-tap" data-tap="undo" style="'+sBtn+'">Undo</button><span class="pe-status" style="font-size:12px;color:#6E6E6C;"></span></span><div class="pe-reason-row" hidden></div></div>';
+  const IDEAS = PE.ideas || [], WHOSE = PE.ideas_whose || [], CORR = PE.ideas_corrections || [];
+  const hdr = t => '<div class="role" style="margin:14px 0 6px 0;font-weight:600;letter-spacing:.02em;text-transform:uppercase;">'+esc(t)+'</div>';
+  const ideasHtml = (IDEAS.length || WHOSE.length)
+    ? '<div class="px" id="ideas"><div class="sec-kicker">Ideas</div><div class="sec-sub">Ranked for today. The red button asks the right bot to prepare it, and the draft comes to Needs Levi for your yes. Write a reply to redirect me. Your note is applied first.</div>' +
+      IDEA_TIERS.map(t => { const xs = IDEAS.filter(i => i.tier === t); return xs.length ? hdr(t) + xs.map(ideaCard).join('') : ''; }).join('') +
+      (WHOSE.length ? hdr('Whose account?') + WHOSE.map(ideaCard).join('') : '') +
+      (CORR.length ? hdr('Corrections I saved') + CORR.map(corrCard).join('') : '') + '</div>'
+    : '';
+  /*IDEAS-END*/
   const peHtml = ((PE.missed_moves||[]).length || (PE.conversion_list||[]).length)
     ? '<div class="px"><div class="sec-kicker">Missed moves (trial)</div><div class="sec-sub">The few moves most worth making today, new business first. A Do it tap is the approval. Edit the draft on the card, then tap once — no extra confirm. Nothing is sent until Charlie or Dash finishes the usual checks.</div>' +
         (PE.missed_moves||[]).map(peCard).join('') + '</div>' +
@@ -522,8 +551,8 @@ function render(){
       '<div style="text-align:right;"><div class="kicker">Morning brief</div><div class="h1">'+esc(v.date_txt||brief)+'</div></div>' +
     '</div>' +
     '<div class="px">'+tiles+'</div>' +
-    peHtml +
-    '<div class="px toc">In this brief: '+(peHtml?'Missed moves \u00b7 ':'')+'Needs your eyes \u00b7 Outreach, last 7 days \u00b7 What each bot did \u00b7 Fleet health \u00b7 Usage</div>' +
+    ideasHtml + peHtml +
+    '<div class="px toc">In this brief: '+(ideasHtml?'Ideas \u00b7 ':'')+(peHtml?'Missed moves \u00b7 ':'')+'Needs your eyes \u00b7 Outreach, last 7 days \u00b7 What each bot did \u00b7 Fleet health \u00b7 Usage</div>' +
     '<div class="px"><div class="sec-kicker">Needs your eyes</div>' +
     '<div class="sec-sub">Every item waiting on you, newest first, with the full draft and why the bot wrote it. Anything over 7 days moves to Stale. Approve, Hold and Remove update that row on the approval sheet. Edit opens the draft so you can save a change first. Ask sends a question to the bot that owns the card; it answers in its own chat.</div>' +
     cards + qCards + '</div>' +
@@ -686,7 +715,7 @@ function wire(){
 
 // Proactive Engine taps (A0392 item 9): every click is saved at once to the Engine feedback tab through the web app; the page
 // shows what was saved (and re-shows saved taps after a reload from PAYLOAD.engine_taps). Nothing lives only in the browser.
-const PE_LABEL = {do_it:'Do it', not_now:'Not now', not_useful:'Not useful', never:'Never this', undo:'Undone'};
+const PE_LABEL = {do_it:'Do it', not_now:'Not now', not_useful:'Not useful', never:'Never this', undo:'Undone', yes:'Yes', no:'No', hold:'Hold', reply:'Reply sent'};
 function peMark(card, tap, note){
   card.querySelectorAll('.pe-tap').forEach(b => { const on = b.dataset.tap === tap; b.style.background = on ? '#1F1F1F' : '#fff'; b.style.color = on ? '#fff' : '#1F1F1F'; });
   const st = card.querySelector('.pe-status'); if(st) st.textContent = note || '';
@@ -802,6 +831,7 @@ function peWire(){
   document.querySelectorAll('.pe-tap').forEach(btn => btn.onclick = () => {
     const card = btn.closest('[data-pe-key]'); const tap = btn.dataset.tap;
     const reason = String((card.querySelector('.pe-note') || {}).value || '').trim();
+    if(tap === 'reply' && !reason){ const n = card.querySelector('.pe-note'); if(n) n.focus(); peMark(card, '', 'Type a reply first'); return; }  // A0457
     if(peNeedReason(tap) && !reason){
       peShowReasons(card, tap);
       peMark(card, tap, 'Pick a reason, or type Other and tap Save other');
