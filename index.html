@@ -225,6 +225,14 @@ function apiAsk(item, text, ok, err){
   if(API_URL){ apiPost('ask', withLink(item, {question:text}), ok, err); return; }
   ok({ok:false, error:'Local preview \u2014 no question was sent.'});
 }
+// A0480: Yes / No / Not yet on a question card. Appends an Answer row on 'Brief questions'; never touches an approval row.
+function apiAnswer(q, choice, note, ok, err){
+  if(API_URL){
+    apiPost('answer', withLink({}, {qid:q.id, bot:q.bot, question:q.text, choice:choice, note:note || '', brief:(PAYLOAD && PAYLOAD.brief) || ''}), ok, err);
+    return;
+  }
+  ok({ok:false, error:'Local preview \u2014 no answer was sent.'});
+}
 function apiSaveDraft(item, text, ok, err){
   if(API_URL){ apiPost('draft', withLink(item, {draft:text}), ok, err); return; }
   if(LOCAL || !(window.google && google.script && google.script.run)){
@@ -417,6 +425,99 @@ function itemHtml(it, kindExtra){
     '</div>';
 }
 
+/*QCARD-START*/ // A0480: question cards answer in one tap (Yes / No / Not yet + optional note). Pure: uses esc() and age() only.
+const Q_CHOICES = ['Yes','No','Not yet'];
+function qOptions(q){
+  const opts = (q && Array.isArray(q.options) ? q.options : []).filter(o => Q_CHOICES.indexOf(o) >= 0);
+  return opts.length ? opts : Q_CHOICES.slice();
+}
+function qAnsweredKey(brief, qid){ return 'bq-answered|' + brief + '|' + qid; }
+function renderQuestionCard(q, v, brief, answered){
+  q = q || {}; v = v || {};
+  const a = age(q.date || brief, brief);
+  const hasId = /^bq-[0-9a-f]{6,16}$/.test(String(q.id || ''));
+  const done = !!(answered && answered.choice);
+  const chips = '<span class="chip">Question</span>' +
+    (done ? '<span class="chip saved" data-chip="answered">Answered: '+esc(answered.choice)+'</span>' : '');
+  const controls = hasId
+    ? '<textarea class="bq-note" data-qnote="1" maxlength="1000" rows="2" placeholder="Add a note (optional)" aria-label="Add a note (optional)"' +
+        ' style="width:100%;margin-top:10px;padding:8px;border:1px solid #CFCFCC;border-radius:8px;font:inherit;font-size:13px;resize:vertical;"' +
+        (done ? ' disabled' : '') + '>' + esc(done ? (answered.note || '') : '') + '</textarea>' +
+      '<div class="actions">' + qOptions(q).map((o, i) =>
+        '<button type="button" class="btn'+(i === 0 ? ' solid' : '')+'" data-qans="'+esc(o)+'"'+(done ? ' disabled' : '')+'>'+esc(o)+'</button>').join('') +
+      '</div>' +
+      '<div class="status'+(done ? ' ok' : '')+'" data-status="1">'+(done ? esc('Answered: ' + answered.choice) : '')+'</div>' +
+      '<a href="#" class="bq-change" data-qchange="1" style="font-size:12.5px;color:#1F1F1F;'+(done ? '' : 'display:none;')+'">Change answer</a>'
+    : '<div class="status">This question has no id yet, so answer it in the chat.</div>';
+  return '<div class="card"><div class="card-h"><div><h2>'+esc(q.bot||'Question')+'</h2><div class="role">'+esc(q.role||'')+'</div></div><div class="stats">1 question</div></div>' +
+    '<div class="item bq" data-qid="'+esc(q.id||'')+'">' +
+      '<div class="item-top"><div class="who">'+esc(q.title||'Question')+'</div><div class="age">'+esc(a)+'</div></div>' +
+      '<div class="chips">'+chips+'</div>' +
+      '<div class="draft">'+esc(q.text||'')+'</div>' +
+      (q.why ? '<div class="why"><b>Why now:</b> '+esc(q.why)+'</div>' : '') +
+      controls +
+      '<div class="why" style="margin-top:10px;"><a class="bq-chat" href="'+esc(v.dash_url||'#')+'" style="color:#6E6E6C;text-decoration:underline;font-size:12px;">Need a long reply? Open in chat</a></div>' +
+    '</div></div>';
+}
+/*QCARD-END*/
+function qLoad(brief, qid){
+  try{ const s = localStorage.getItem(qAnsweredKey(brief, qid)); return s ? JSON.parse(s) : null; }catch(e){ return null; }
+}
+function qSave(brief, qid, st){
+  try{ localStorage.setItem(qAnsweredKey(brief, qid), JSON.stringify(st)); }catch(e){}
+}
+function qSetEnabled(box, on){
+  box.querySelectorAll('[data-qans],[data-qnote]').forEach(el => { el.disabled = !on; });
+}
+function qMarkAnswered(box, choice){
+  const chips = box.querySelector('.chips');
+  if(chips){
+    chips.querySelectorAll('[data-chip]').forEach(c => c.remove());
+    if(choice) chips.insertAdjacentHTML('beforeend', '<span class="chip saved" data-chip="answered">Answered: '+esc(choice)+'</span>');
+  }
+  const ch = box.querySelector('[data-qchange]');
+  if(ch) ch.style.display = choice ? '' : 'none';
+}
+// Delegated from wire(): returns true when the click belonged to a question card.
+function qClick(ev){
+  const el = ev.target.closest('[data-qans],[data-qchange]');
+  if(!el) return false;
+  const box = el.closest('.item.bq');
+  if(!box) return false;
+  const qid = box.getAttribute('data-qid');
+  const q = (PAYLOAD.questions||[]).find(x => x.id === qid);
+  if(!q) return true;
+  const brief = PAYLOAD.brief || '';
+  const status = box.querySelector('[data-status]');
+  if(el.hasAttribute('data-qchange')){
+    ev.preventDefault();
+    qSetEnabled(box, true);
+    setStatus(status, true, 'Pick a new answer. The bot reads your latest one.');
+    el.style.display = 'none';
+    return true;
+  }
+  const choice = el.getAttribute('data-qans');
+  const noteEl = box.querySelector('[data-qnote]');
+  const note = noteEl ? String(noteEl.value || '').trim().slice(0, 1000) : '';
+  qSetEnabled(box, false);
+  setStatus(status, true, 'Saving\u2026');
+  apiAnswer(q, choice, note, res => {
+    if(!res || !res.ok){
+      setStatus(status, false, (res && res.error) || 'Could not save the answer. Tap again to retry.');
+      qSetEnabled(box, true);
+      return;
+    }
+    const who = res.answers_in || res.bot || q.bot || 'The bot';
+    qSave(brief, qid, {choice: choice, note: note, at: new Date().toISOString(), id: res.id || ''});
+    qMarkAnswered(box, choice);
+    setStatus(status, true, 'Answered: ' + choice + ' \u2014 saved. ' + who + ' will pick it up within about 30 minutes.');
+  }, err => {
+    setStatus(status, false, String(err && err.message ? err.message : err) + '. Tap again to retry.');
+    qSetEnabled(box, true);
+  });
+  return true;
+}
+
 function render(){
   const v = PAYLOAD.view || {};
   const brief = PAYLOAD.brief || '';
@@ -446,12 +547,7 @@ function render(){
       g.items.map(it => itemHtml(it)).join('') + '</div>';
   }).join('');
 
-  const qCards = (PAYLOAD.questions||[]).map(q => {
-    const fake = {id:'question|'+q.bot+'|'+q.text, kind:'question', who:q.title||'Question', type:'Question', draft:q.text, why:q.why||'', date:q.date||brief, tab:'', key:null};
-    return '<div class="card"><div class="card-h"><div><h2>'+esc(q.bot||'Question')+'</h2><div class="role">'+esc(q.role||'')+'</div></div><div class="stats">1 question</div></div>' +
-      itemHtml(fake).replace('<div class="status bad">This item could not be matched to a sheet row, so the buttons are off.</div>', '') +
-      '<a class="foot-link" href="'+esc(v.dash_url||'#')+'">Answer in the chat \u2192</a></div>';
-  }).join('');
+  const qCards = (PAYLOAD.questions||[]).map(q => renderQuestionCard(q, v, brief, q.id ? qLoad(brief, q.id) : null)).join('');
 
   // Proactive Engine trial (A0391/A0392): Missed moves at the top, conversion list below. Read-only display; drafts go out only via Approved rows.
   const PE = (PAYLOAD.extras && PAYLOAD.extras.proactive_engine) || {};
@@ -554,7 +650,7 @@ function render(){
     ideasHtml + peHtml +
     '<div class="px toc">In this brief: '+(ideasHtml?'Ideas \u00b7 ':'')+(peHtml?'Missed moves \u00b7 ':'')+'Needs your eyes \u00b7 Outreach, last 7 days \u00b7 What each bot did \u00b7 Fleet health \u00b7 Usage</div>' +
     '<div class="px"><div class="sec-kicker">Needs your eyes</div>' +
-    '<div class="sec-sub">Every item waiting on you, newest first, with the full draft and why the bot wrote it. Anything over 7 days moves to Stale. Approve, Hold and Remove update that row on the approval sheet. Edit opens the draft so you can save a change first. Ask sends a question to the bot that owns the card; it answers in its own chat.</div>' +
+    '<div class="sec-sub">Every item waiting on you, newest first, with the full draft and why the bot wrote it. Anything over 7 days moves to Stale. Approve, Hold and Remove update that row on the approval sheet. Edit opens the draft so you can save a change first. Ask sends a question to the bot that owns the card; it answers in its own chat. A bot\'s question takes one tap: Yes, No or Not yet, with an optional note.</div>' +
     cards + qCards + '</div>' +
     '<div class="px"><div class="sec-kicker">Outreach, last 7 days</div>' +
     '<div class="sec-sub">'+esc(v.range_txt||'')+'. Red means under goal.</div></div>' +
@@ -579,6 +675,7 @@ function findItem(id){
 }
 function wire(){
   document.getElementById('app').addEventListener('click', ev => {
+    if(qClick(ev)) return;
     const btn = ev.target.closest('[data-act]');
     if(!btn) return;
     const box = btn.closest('.item');
